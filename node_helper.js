@@ -1791,19 +1791,37 @@ findNearestAuroraProbability: function(coordinates, lat, lon) {
             if (error) console.error("[Nexus Hardware Control] CEC TV Wake failed:", error.message);
         });
 
-        const chimePath = path.join(__dirname, "assets/alert-chime.wav");
-        if (fs.existsSync(chimePath)) {
-            exec(`aplay ${chimePath}`, (error) => {
-                if (error) console.error("[Nexus Hardware Control] Audio chime play failed:", error.message);
-            });
-        }
-
         // execFile (not exec) so payload.title - sourced from NWS alert
         // data, not something we control - can't break out of the argument
         // via quotes/backticks/shell metacharacters.
         const announcementText = `Warning: ${payload.title}. Please review instructions on dashboard immediately.`;
-        execFile("espeak-ng", [announcementText], (error) => {
-            if (error) console.warn("[Nexus Hardware Control] TTS voice engine skipped.");
-        });
+
+        // The words have to survive every possible failure of the chime, and
+        // must never be said twice, so all paths funnel through one guard.
+        let spoken = false;
+        const speak = (why) => {
+            if (spoken) return;
+            spoken = true;
+            console.log(`[Nexus Hardware Control] speaking warning (${why})`);
+            execFile("espeak-ng", [announcementText], (error) => {
+                if (error) console.warn("[Nexus Hardware Control] TTS voice engine skipped.");
+            });
+        };
+
+        // alert-chime.wav is 22s of deliberately alarming tone and is the part
+        // that actually wakes the house, so it is never shortened (decided
+        // 2026-11-03). It used to play *under* the speech, which buried the
+        // words; the warning now waits for the tone to finish. The timeout is
+        // a backstop - a wedged aplay must not swallow the warning entirely.
+        const chimePath = path.join(__dirname, "assets/alert-chime.wav");
+        if (fs.existsSync(chimePath)) {
+            exec(`aplay "${chimePath}"`, { timeout: 40000 }, (error) => {
+                if (error) console.error("[Nexus Hardware Control] Audio chime play failed:", error.message);
+                speak(error ? "chime failed" : "after chime");
+            });
+        } else {
+            console.error(`[Nexus Hardware Control] chime missing at ${chimePath}`);
+            speak("no chime");
+        }
     }
 });
