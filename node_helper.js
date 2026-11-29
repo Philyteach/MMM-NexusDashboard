@@ -1192,7 +1192,12 @@ module.exports = NodeHelper.create({
                 fetch(forecastGridUrl, { headers: { "User-Agent": "MagicMirrorNexusDashboard/1.0" } }),
                 fetch(forecastHourlyUrl, { headers: { "User-Agent": "MagicMirrorNexusDashboard/1.0" } }),
                 fetch(alertsUrl, { headers: { "User-Agent": "MagicMirrorNexusDashboard/1.0" } }),
-                fetch(astronomyUrl, { headers: { "User-Agent": "MagicMirrorNexusDashboard/1.0" } })
+                // USNO is optional (sun/moon times only). It has gone down for
+                // days at a time (2026-11-29: connect timeouts for everyone), and
+                // inside Promise.all one rejected fetch threw away the whole NWS
+                // forecast. Short timeout + swallow the error so it degrades to null.
+                fetch(astronomyUrl, { headers: { "User-Agent": "MagicMirrorNexusDashboard/1.0" }, signal: AbortSignal.timeout(8000) })
+                    .catch((err) => { console.warn("[Nexus Helper] USNO astronomy unavailable:", err.cause?.code || err.message); return { ok: false }; })
             ]);
 
             const forecastData = forecastRes.ok ? await forecastRes.json() : null;
