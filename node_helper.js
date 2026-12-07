@@ -14,6 +14,7 @@ const { exec, execFile } = require("child_process");
 const formatter = require("./lib/formatter.js");
 const TuyaWeatherClient = require("./lib/TuyaWeatherClient.js");
 const RtlWeatherClient = require("./lib/RtlWeatherClient.js");
+const ConsoleMqttClient = require("./lib/ConsoleMqttClient.js");
 const CwopClient = require("./lib/CwopClient.js");
 const PwsWeatherClient = require("./lib/PwsWeatherClient.js");
 const XweatherClient = require("./lib/XweatherClient.js");
@@ -339,15 +340,26 @@ module.exports = NodeHelper.create({
      * stationCache with different lag/precision. If rtl_433 never reports
      * within the grace window, Tuya just keeps running indefinitely -
      * degraded (slower) station data beats no station data.
+     *
+     * 2026-12-07: there are now two LOCAL sources, rtl_433 and the console
+     * over the LAN (lib/ConsoleMqttClient.js). Both hear the same outdoor
+     * unit, so they are merged by recency in applyLocalStationReading():
+     * whichever reported last wins. rtlConfirmed now means "a local source
+     * has confirmed", and Tuya cloud is only the fallback when BOTH local
+     * sources have been silent for TUYA_WATCHDOG_STALE_MS.
      */
     startWeatherStationClients: function() {
         const RTL_GRACE_MS = 2 * 60 * 1000;
         this.rtlConfirmed = false;
         this.tuyaRunning = false;
         this.lastRtlReadingAt = null;
+        // Last outdoor reading time per local source, and who sent the latest.
+        this.lastLocalReadingAt = { rtl_433: null, console: null };
+        this.lastLocalSource = null;
 
         this.startTuyaWeatherClient();
         this.startRtlWeatherClient();
+        this.startConsoleWeatherClient();
         this.startCwopClient();
         this.startPwsWeatherClient();
         this.startXweatherClient();
@@ -366,11 +378,11 @@ module.exports = NodeHelper.create({
         // keeps running indefinitely there, same as before this watchdog
         // existed.
         this.tuyaWatchdogTimer = setInterval(() => {
-            if (!this.rtlConfirmed) return; // never confirmed at all (e.g. no SDR dongle) - Tuya just stays on, nothing to watch for
+            if (!this.rtlConfirmed) return; // no local source ever confirmed (e.g. no SDR dongle, no console bridge) - Tuya just stays on
             if (this.lastRtlReadingAt === null) return;
-            const silentForMs = Date.now() - this.lastRtlReadingAt;
+            const silentForMs = Date.now() - this.lastRtlReadingAt; // newest reading from EITHER local source
             if (silentForMs > TUYA_WATCHDOG_STALE_MS && !this.tuyaRunning) {
-                console.warn(`[Nexus Station] rtl_433 silent for ${Math.round(silentForMs / 60000)} min - failing over to Tuya cloud.`);
+                console.warn(`[Nexus Station] rtl_433 and console both silent for ${Math.round(silentForMs / 60000)} min - failing over to Tuya cloud.`);
                 this.startTuyaPolling();
             }
         }, TUYA_WATCHDOG_CHECK_INTERVAL_MS);
@@ -615,6 +627,68 @@ module.exports = NodeHelper.create({
     },
 
     /**
+     * Merges a reading from a local source (rtl_433 or the console) into
+     * stationCache. Only non-null fields are copied, so each source keeps
+     * the fields only the other one has (rtl_433: rain; console: indoor
+     * temp/humidity and pressure), and for the shared fields the latest
+     * reading wins - by definition the freshest. `outdoor` is false for a
+     * console push while it has lost the outdoor unit: its indoor values
+     * are still merged, but it doesn't count as a live station reading.
+     */
+    applyLocalStationReading: function(reading, source, outdoor) {
+        const merged = { ...this.stationCache };
+        for (const [k, v] of Object.entries(reading)) {
+            if (v != null && k !== "lastUpdated" && k !== "sensorOnline") merged[k] = v;
+        }
+        if (outdoor) {
+            const now = Date.now();
+            if (!this.rtlConfirmed) {
+                console.log(`[Nexus Station] ${source} confirmed reporting - local station data is live.`);
+                this.rtlConfirmed = true;
+            }
+            this.lastLocalReadingAt[source] = now;
+            this.lastRtlReadingAt = now; // "newest local reading", read by the Tuya watchdog
+            this.lastLocalSource = source;
+            merged.lastUpdated = now;
+            merged.sensorOnline = true;
+            if (this.tuyaRunning) this.stopTuyaPolling();
+        }
+        this.stationCache = merged;
+        if (outdoor) this.recordStationSnapshot(this.stationCache);
+        this.broadcastStationData();
+    },
+
+    // True if `source` sent an outdoor reading within its own stale window.
+    localStationFresh: function(source) {
+        const at = this.lastLocalReadingAt && this.lastLocalReadingAt[source];
+        if (at == null) return false;
+        const windowMs = source === "console" ? 150 * 1000 : 90 * 1000;
+        return Date.now() - at < windowMs;
+    },
+
+    /**
+     * Subscribes to the console's LAN feed (vevor_console/json, published
+     * by vevor-console.service on this Pi) - see lib/ConsoleMqttClient.js.
+     * Uses the same local broker as the lightning sensor unless
+     * CONSOLE_MQTT_URL is set; CONSOLE_MQTT_ENABLED=false turns it off.
+     */
+    startConsoleWeatherClient: function() {
+        const env = this.parseEnvFile();
+        if (String(env.CONSOLE_MQTT_ENABLED).toLowerCase() === "false") return;
+        const url = env.CONSOLE_MQTT_URL || env.LIGHTNING_MQTT_URL || "mqtt://127.0.0.1:1883";
+        this.consoleClient = new ConsoleMqttClient({ url });
+        this.consoleClient.onUpdate = (reading, outdoor) => this.applyLocalStationReading(reading, "console", outdoor);
+        this.consoleClient.onStale = () => {
+            if (!this.rtlConfirmed) return;
+            if (this.localStationFresh("rtl_433")) return; // rtl_433 is still covering
+            console.warn("[Nexus Station] console has gone quiet and rtl_433 is silent too - marking station data offline.");
+            this.stationCache = { ...this.stationCache, sensorOnline: false };
+            this.broadcastStationData();
+        };
+        this.consoleClient.start();
+    },
+
+    /**
      * Reads rtl_433 spawn settings from .env and starts the near-real-time
      * station poller. RTL433_COMMAND/RTL433_ARGS let this be overridden
      * per-deployment (e.g. a `docker run ...` wrapper) without code
@@ -632,27 +706,7 @@ module.exports = NodeHelper.create({
 
         this.rtlClient = new RtlWeatherClient({ command, args, deviceId });
 
-        this.rtlClient.onUpdate = (reading) => {
-            if (!this.rtlConfirmed) {
-                console.log("[Nexus Station] rtl_433 confirmed reporting - now the active station source.");
-                this.rtlConfirmed = true;
-            }
-            this.lastRtlReadingAt = Date.now();
-            if (this.tuyaRunning) this.stopTuyaPolling();
-
-            // Merge rather than replace: rtl_433 doesn't hear indoor
-            // temp/humidity (that only exists on the console/Tuya side),
-            // so keep whatever Tuya last reported for those two fields
-            // instead of clobbering them with null every reading.
-            this.stationCache = {
-                ...this.stationCache,
-                ...reading,
-                indoorTempF: this.stationCache.indoorTempF,
-                indoorHumidity: this.stationCache.indoorHumidity
-            };
-            this.recordStationSnapshot(this.stationCache);
-            this.broadcastStationData();
-        };
+        this.rtlClient.onUpdate = (reading) => this.applyLocalStationReading(reading, "rtl_433", true);
 
         // Fires when rtl_433 has gone staleTimeoutMs without a decoded
         // reading - either the process is crash-looping or the physical
@@ -663,6 +717,7 @@ module.exports = NodeHelper.create({
         // client can't stomp on a healthy Tuya-sourced stationCache.
         this.rtlClient.onStale = () => {
             if (!this.rtlConfirmed) return;
+            if (this.localStationFresh("console")) return; // the console is still covering
             console.warn("[Nexus Station] rtl_433 has gone quiet - marking station data offline until it reports again.");
             this.stationCache = { ...this.stationCache, sensorOnline: false };
             this.broadcastStationData();
@@ -1085,7 +1140,7 @@ module.exports = NodeHelper.create({
             // Reflects which source is live right now, not merely whether
             // rtl_433 has ever reported - during a failover rtlConfirmed is
             // still true but Tuya is the one supplying these numbers.
-            stationSource: this.tuyaRunning ? "tuya" : "rtl_433"
+            stationSource: this.tuyaRunning ? "tuya" : (this.lastLocalSource || "rtl_433")
         });
     },
 

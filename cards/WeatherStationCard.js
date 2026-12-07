@@ -84,7 +84,8 @@ class WeatherStationCard extends NexusCard {
 
         const s = this.stationData;
         const isStale = computeStaleness(s);
-        const sourceLabel = s.stationSource === "rtl_433" ? "rtl_433 (live RF)" : "Tuya Cloud";
+        const sourceLabel = s.stationSource === "rtl_433" ? "rtl_433 (live RF)"
+            : s.stationSource === "console" ? "Console (LAN)" : "Tuya Cloud";
         const ageMs = Date.now() - (s.lastUpdated || 0);
         const ageText = ageMs < 60000 ? "just now" : `${Math.round(ageMs / 60000)} min ago`;
 
