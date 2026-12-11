@@ -427,6 +427,7 @@ module.exports = NodeHelper.create({
      */
     startCwopClient: function() {
         const env = this.parseEnvFile();
+        if (String(env.CWOP_ENABLED).toLowerCase() === "false") return;
         if (!env.CWOP_STATION_ID || !env.CWOP_LATITUDE || !env.CWOP_LONGITUDE) {
             console.warn("[Nexus CWOP] Station ID or lat/lon missing from .env - CWOP posting disabled.");
             return;
@@ -450,6 +451,7 @@ module.exports = NodeHelper.create({
      */
     startPwsWeatherClient: function() {
         const env = this.parseEnvFile();
+        if (String(env.PWSWEATHER_ENABLED).toLowerCase() === "false") return;
         if (!env.PWSWEATHER_STATION_ID || !env.PWSWEATHER_STATION_KEY) {
             console.warn("[Nexus PWSWeather] Station ID or station key missing from .env - PWSWeather posting disabled.");
             return;
@@ -477,6 +479,7 @@ module.exports = NodeHelper.create({
      */
     startXweatherClient: function() {
         const env = this.parseEnvFile();
+        if (String(env.XWEATHER_ENABLED).toLowerCase() === "false") return;
         if (!env.XWEATHER_CLIENT_ID || !env.XWEATHER_CLIENT_SECRET) {
             console.warn("[Nexus Xweather] Client ID or secret missing from .env - lightning threat badge disabled.");
             return;
@@ -600,6 +603,7 @@ module.exports = NodeHelper.create({
      */
     startTuyaWeatherClient: function() {
         const env = this.parseEnvFile();
+        if (String(env.TUYA_ENABLED).toLowerCase() === "false") return;
         if (!env.TUYA_CLIENT_ID || !env.TUYA_CLIENT_SECRET || !env.TUYA_DEVICE_ID) {
             console.warn("[Nexus Station Helper] Tuya credentials missing from .env - weather station polling disabled.");
             return;
