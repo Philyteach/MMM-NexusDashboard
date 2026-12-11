@@ -6,6 +6,7 @@ yarn-error.log*
 
 # Environment & Private configurations
 config/.env
+config/.env.bak*
 #config/dashboard.json
 #config/weather.json
 #config/alerts.json
