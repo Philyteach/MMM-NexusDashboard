@@ -721,9 +721,11 @@ module.exports = NodeHelper.create({
      * changes - see lib/RtlWeatherClient.js for why that matters. Missing
      * env vars just fall back to the plain `rtl_433 -f 915M -F json`
      * invocation that was confirmed working during testing.
+     * RTL433_ENABLED=false turns it off on boxes with no SDR dongle.
      */
     startRtlWeatherClient: function() {
         const env = this.parseEnvFile();
+        if (String(env.RTL433_ENABLED).toLowerCase() === "false") return;
         const command = env.RTL433_COMMAND || "rtl_433";
         const args = env.RTL433_ARGS
             ? env.RTL433_ARGS.split(" ").filter(Boolean)
