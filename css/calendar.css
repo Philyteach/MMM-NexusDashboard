@@ -52,6 +52,13 @@
   padding-bottom: 5px;
 }
 
+/* Header clock: hidden by default (the Home sidebar already shows
+   ClockCard right above this card), shown only on the full-screen
+   Calendar workspace -- see the .nexus-section-calendar-full rules below. */
+.calendar-header-clock {
+  display: none;
+}
+
 .calendar-event-list {
   list-style: none;
   padding: 0;
@@ -426,6 +433,27 @@
   grid-area: header;
   font-size: 1.6rem;
   margin-bottom: 0.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.nexus-section-calendar-full .calendar-header-clock {
+  display: inline;
+  font-size: 3rem;
+  font-weight: 200;
+  letter-spacing: -1px;
+  text-transform: none;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.nexus-section-calendar-full .calendar-clock-ampm {
+  font-size: 1.2rem;
+  font-weight: 400;
+  letter-spacing: 1px;
+  color: #666;
+  margin-left: 6px;
 }
 
 .nexus-section-calendar-full .calendar-month-label {

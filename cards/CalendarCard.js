@@ -37,6 +37,46 @@ const CALENDAR_EVENT_COLOR_RULES = [
 class CalendarCard extends NexusCard {
     start() {
         this.events = [];
+
+        // Header clock. Only visible on the full-screen Calendar workspace
+        // (css/calendar.css hides it in the Home sidebar, which already has
+        // ClockCard right above). Ticks patch just the clock's text so the
+        // rest of the card -- and any open modal -- is left alone.
+        this.startClock();
+    }
+
+    // ---------- header clock ----------
+
+    getClockHtml() {
+        const now = new Date();
+        let hours = now.getHours();
+        const ampm = hours >= 12 ? "PM" : "AM";
+        hours = hours % 12 || 12;
+        const minutes = String(now.getMinutes()).padStart(2, "0");
+        return `${hours}:${minutes}<span class="calendar-clock-ampm">${ampm}</span>`;
+    }
+
+    tickClock() {
+        if (!this.domElement) return;
+        const clockEl = this.domElement.querySelector(".calendar-header-clock");
+        if (clockEl) clockEl.innerHTML = this.getClockHtml();
+    }
+
+    startClock() {
+        if (this.clockTimer) return;
+        this.tickClock();
+        this.clockTimer = setInterval(() => this.tickClock(), 1000);
+    }
+
+    suspend() {
+        if (this.clockTimer) {
+            clearInterval(this.clockTimer);
+            this.clockTimer = null;
+        }
+    }
+
+    resume() {
+        this.startClock();
     }
 
     // Safely receive broadcast calendar events
@@ -309,7 +349,10 @@ class CalendarCard extends NexusCard {
         const agendaHtml = this.renderAgendaSection();
 
         this.domElement.innerHTML = `
-            <div class="calendar-header">Calendar</div>
+            <div class="calendar-header">
+                <span class="calendar-header-title">Calendar</span>
+                <span class="calendar-header-clock">${this.getClockHtml()}</span>
+            </div>
             ${monthHtml}
             ${agendaHtml}
         `;
